@@ -1,0 +1,59 @@
+name: Linux AMD64
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: linux-amd64
+  cancel-in-progress: false
+env:
+  SOURCE: 8b14ca6b60289398feee5ab58a68d2617f6577f2
+  VERSION: 0.1.27
+jobs:
+  linux:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Fetch exact public source without credentials
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          git init -q .
+          git remote add origin https://github.com/boxd-sh/virtax.git
+          git fetch --no-tags --depth=1 origin "$SOURCE"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git diff --exit-code HEAD
+          df -h .
+      - name: Make room on the ephemeral runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h .
+      - name: Install release dependencies
+        run: ./setup --release
+      - name: Compile and package Linux AMD64
+        env:
+          CARGO_BUILD_JOBS: "2"
+          VIRTAX_SOURCE_REF: main
+          VIRTAX_RELEASE_BEFORE: none
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          ./release/build "$VERSION"
+      - name: Verify outputs and record inputs
+        run: |
+          git diff --exit-code HEAD
+          cd "dist/$VERSION"
+          test -s manifest.json
+          test -s virtax-server-linux-x86_64.tar.gz
+          sha256sum --check --strict SHA256SUMS
+          printf '%s\n' "source=$SOURCE" "workflow=$GITHUB_SHA" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" > ../inputs.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/0.1.27/
+            dist/inputs.txt
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
